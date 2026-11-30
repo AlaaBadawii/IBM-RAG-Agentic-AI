@@ -1,0 +1,39 @@
+"""Project configuration: filesystem paths and environment settings."""
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Load env vars
+load_dotenv()
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = PROJECT_ROOT / "data"
+RAW_DATA_DIR = DATA_DIR / "raw"
+PROCESSED_DATA_DIR = DATA_DIR / "processed"
+TEMP_DATA_DIR = DATA_DIR / "temp"
+RAW_DATA_FILE = RAW_DATA_DIR / "California-Culinary-Map.txt"
+PROCESSED_DATA_FILE = PROCESSED_DATA_DIR / "structured_restaurants.json"
+
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", None)
+if not GEMINI_API_KEY:
+    raise RuntimeError("Error: Gemini API Key is missing")
+
+LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "gemini")
+GEMINI_TEXT_MODEL = os.environ.get("GEMINI_TEXT_MODEL", "gemini-3.5-flash-lite")
+GEMINI_MULTIMODAL_MODEL = os.environ.get("GEMINI_MULTIMODAL_MODEL", "gemini-4-hydrogen")
+GEMINI_THINKING_MODEL = os.environ.get("GEMINI_THINKING_MODEL", "gemini-4-neon")
+GEMINI_EMBEDDING_MODEL = os.environ.get("GEMINI_EMBEDDING_MODEL", "gemini-embedding-2")
+GEMINI_TEXT_THINKING_LEVEL = os.environ.get("GEMINI_TEXT_THINKING_LEVEL", "minimal")
+GEMINI_AGENT_THINKING_LEVEL = os.environ.get("GEMINI_AGENT_THINKING_LEVEL", "medium")
+
+
+def require_gemini_api_key() -> str:
+    if GEMINI_API_KEY is None:
+        raise RuntimeError("Error: Gemini API key is missing")
+
+    api_key = GEMINI_API_KEY.strip()
+    if not api_key:
+        raise RuntimeError("Error: Gemini API key is missing")
+    return api_key

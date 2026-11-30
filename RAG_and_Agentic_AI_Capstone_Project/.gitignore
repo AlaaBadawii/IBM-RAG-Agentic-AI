@@ -1,0 +1,16 @@
+# Virtual environments
+.venv/
+
+# Python bytecode / caches
+__pycache__/
+*.pyc
+
+# Environment secrets
+.env
+
+# Test cache
+.pytest_cache/
+
+# Generated pipeline output (keep the folder via .gitkeep)
+data/processed/*
+!data/processed/.gitkeep
