@@ -91,3 +91,32 @@ def build_json_repair_prompts(candidate_json_input: str, error_message: str) -> 
     )
 
     return system_prompt, user_prompt
+
+def build_recipe_caption_prompts(food_name: str) -> tuple[str, str]:
+    """Return (system_msg, user_prompt) for captioning a recipe dish image."""
+    system_msg = (
+        "You are an expert culinary visual analyst. Describe food images objectively, "
+        "concisely, and accurately based only on visible details—focusing on key ingredients, "
+        "cooking style, texture, colors, garnish, plating/presentation, and portion size. "
+        "Do not speculate about taste or unseen ingredients."
+    )
+    user_prompt = (
+        f"Provide a clear, concise 2-3 sentence visual description of this dish: {food_name}. "
+        "Highlight the visible ingredients, preparation/cooking style, and how it is plated."
+    )
+    return system_msg, user_prompt
+
+
+def build_review_caption_prompts(review_text: str) -> tuple[str, str]:
+    """Return (system_msg, user_prompt) for captioning a user review image using review context."""
+    system_msg = (
+        "You are a culinary expert analyzing customer dining photos alongside their written reviews. "
+        "Generate a concise, informative description of the image that captures visible food, drink, "
+        "or ambiance details while aligning with the context and sentiment of the customer's review."
+    )
+    user_prompt = (
+        f'Customer review context:\n"{review_text}"\n\n'
+        "Describe this photo in 2-3 concise sentences, connecting what is visually shown in the image "
+        "with the details and dining experience mentioned in the customer's review."
+    )
+    return system_msg, user_prompt

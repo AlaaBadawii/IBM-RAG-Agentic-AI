@@ -1,13 +1,25 @@
-"""Command-line entry point for batch structuring."""
+"""Command-line entry point for Lab 1 structuring and Lab 2 multimodal captioning."""
 
 import argparse
 import json
 import logging
 from pathlib import Path
 
-from src.config import PROCESSED_DATA_FILE
+from src.config import (
+    GEMINI_MULTIMODAL_MODEL,
+    GEMINI_MULTIMODAL_THINKING_LEVEL,
+    GEMINI_TEXT_MODEL,
+    GEMINI_TEXT_THINKING_LEVEL,
+    PROCESSED_DATA_FILE,
+    PROCESSED_RECIPES_PATH,
+    PROCESSED_REVIEWS_PATH,
+    RAW_RECIPES_PATH,
+    RAW_REVIEWS_PATH,
+    RECIPE_IMAGES_DIR,
+)
 from src.llm.client import LLMClient
 from src.pipelines.loader import load_and_split_raw_data
+from src.pipelines.multimodal import process_recipes_batch, process_reviews_batch
 from src.pipelines.structurer import structure_restaurant
 
 logging.basicConfig(
@@ -19,36 +31,80 @@ logger = logging.getLogger(__name__)
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Extract structured restaurant JSON records from raw text."
+        description="Run structured extraction (Lab 1) or multimodal captioning (Lab 2)."
     )
-    parser.add_argument(
+    subparsers = parser.add_subparsers(dest="command")
+
+    # Lab 1: Restaurants
+    rest_parser = subparsers.add_parser(
+        "restaurants", help="Extract structured restaurant JSON from raw text."
+    )
+    rest_parser.add_argument(
         "--limit",
         type=int,
         default=None,
-        help="Process only the first N restaurants (useful for smoke testing).",
+        help="Process only the first N restaurants.",
     )
-    parser.add_argument(
+    rest_parser.add_argument(
         "--output",
         type=Path,
         default=PROCESSED_DATA_FILE,
         help=f"Output JSON file path (default: {PROCESSED_DATA_FILE}).",
     )
-    return parser.parse_args()
 
-
-def main() -> None:
-    args = parse_args()
-
-    paragraphs = load_and_split_raw_data()
-    example_paragraph = paragraphs[1]  # Mar de Cortez one-shot example
-
-    target_paragraphs = (
-        paragraphs[: args.limit] if args.limit is not None else paragraphs
+    # Lab 2a: Recipes
+    recipes_parser = subparsers.add_parser(
+        "recipes", help="Generate visual captions for food recipe images."
     )
+    recipes_parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Process only the first N recipes.",
+    )
+    recipes_parser.add_argument(
+        "--output",
+        type=Path,
+        default=PROCESSED_RECIPES_PATH,
+        help=f"Output JSON file path (default: {PROCESSED_RECIPES_PATH}).",
+    )
+
+    # Lab 2b: User Reviews
+    reviews_parser = subparsers.add_parser(
+        "reviews", help="Generate review-aware captions for user visit images."
+    )
+    reviews_parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Process only the first N user reviews.",
+    )
+    reviews_parser.add_argument(
+        "--output",
+        type=Path,
+        default=PROCESSED_REVIEWS_PATH,
+        help=f"Output JSON file path (default: {PROCESSED_REVIEWS_PATH}).",
+    )
+
+    args = parser.parse_args()
+    if args.command is None:
+        args.command = "restaurants"
+        args.limit = None
+        args.output = PROCESSED_DATA_FILE
+    return args
+
+
+def run_restaurants(limit: int | None, output: Path) -> None:
+    paragraphs = load_and_split_raw_data()
+    example_paragraph = paragraphs[1]
+
+    target_paragraphs = paragraphs[:limit] if limit is not None else paragraphs
     total = len(target_paragraphs)
     logger.info("Starting batch extraction for %d restaurant(s)...", total)
 
-    client = LLMClient()
+    client = LLMClient(
+        model=GEMINI_TEXT_MODEL, thinking_level=GEMINI_TEXT_THINKING_LEVEL
+    )
     results: list[dict] = []
     failed_indices: list[int] = []
 
@@ -59,26 +115,68 @@ def main() -> None:
                 example_paragraph=example_paragraph,
                 client=client,
             )
-            record = {"itemId": idx, **restaurant.model_dump()}
+            record = {"itemId": 1_000_000 + idx, **restaurant.model_dump()}
             results.append(record)
             logger.info("[%d/%d] Extracted: %s", idx, total, restaurant.name)
         except (ValueError, RuntimeError) as exc:
             failed_indices.append(idx)
             logger.error("[%d/%d] Failed to extract record: %s", idx, total, exc)
 
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(
         json.dumps(results, indent=2, ensure_ascii=False),
         encoding="utf-8",
     )
-
     logger.info(
         "Done. Saved %d/%d records to %s (failed: %d).",
         len(results),
         total,
-        args.output,
+        output,
         len(failed_indices),
     )
+
+
+def run_recipes(limit: int | None, output: Path) -> None:
+    recipes = json.loads(RAW_RECIPES_PATH.read_text(encoding="utf-8"))
+    client = LLMClient(
+        model=GEMINI_MULTIMODAL_MODEL,
+        thinking_level=GEMINI_MULTIMODAL_THINKING_LEVEL,
+    )
+    logger.info("Captioning recipes (limit=%s) -> %s", limit, output)
+    results = process_recipes_batch(
+        recipes=recipes,
+        images_dir=RECIPE_IMAGES_DIR,
+        output_path=output,
+        client=client,
+        limit=limit,
+    )
+    logger.info("Done. Saved %d recipe record(s) to %s.", len(results), output)
+
+
+def run_reviews(limit: int | None, output: Path) -> None:
+    reviews = json.loads(RAW_REVIEWS_PATH.read_text(encoding="utf-8"))
+    client = LLMClient(
+        model=GEMINI_MULTIMODAL_MODEL,
+        thinking_level=GEMINI_MULTIMODAL_THINKING_LEVEL,
+    )
+    logger.info("Captioning user reviews (limit=%s) -> %s", limit, output)
+    results = process_reviews_batch(
+        reviews=reviews,
+        output_path=output,
+        client=client,
+        limit=limit,
+    )
+    logger.info("Done. Saved %d review record(s) to %s.", len(results), output)
+
+
+def main() -> None:
+    args = parse_args()
+    if args.command == "recipes":
+        run_recipes(args.limit, args.output)
+    elif args.command == "reviews":
+        run_reviews(args.limit, args.output)
+    else:
+        run_restaurants(args.limit, args.output)
 
 
 if __name__ == "__main__":
