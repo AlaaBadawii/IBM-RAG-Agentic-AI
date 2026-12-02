@@ -14,3 +14,8 @@ __pycache__/
 # Generated pipeline output (keep the folder via .gitkeep)
 data/processed/*
 !data/processed/.gitkeep
+
+# Raw datasets & large binary archives/images
+data/raw/*
+!data/raw/.gitkeep
+data/Pictures/
