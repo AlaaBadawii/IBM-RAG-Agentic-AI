@@ -1,4 +1,4 @@
-"""Command-line entry point for Lab 1 structuring and Lab 2 multimodal captioning."""
+"""Command-line entry point for extraction, captioning, and restaurant management."""
 
 import argparse
 import json
@@ -21,6 +21,7 @@ from src.llm.client import LLMClient
 from src.pipelines.loader import load_and_split_raw_data
 from src.pipelines.multimodal import process_recipes_batch, process_reviews_batch
 from src.pipelines.structurer import structure_restaurant
+from src.ui.restaurant_ui import manage_restaurants
 
 logging.basicConfig(
     level=logging.INFO,
@@ -31,9 +32,11 @@ logger = logging.getLogger(__name__)
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run structured extraction (Lab 1) or multimodal captioning (Lab 2)."
+        description="Extract, caption, or manage capstone data."
     )
     subparsers = parser.add_subparsers(dest="command")
+
+    subparsers.add_parser("manage-restaurants", help="Manage local restaurant records.")
 
     # Lab 1: Restaurants
     rest_parser = subparsers.add_parser(
@@ -171,7 +174,9 @@ def run_reviews(limit: int | None, output: Path) -> None:
 
 def main() -> None:
     args = parse_args()
-    if args.command == "recipes":
+    if args.command == "manage-restaurants":
+        manage_restaurants()
+    elif args.command == "recipes":
         run_recipes(args.limit, args.output)
     elif args.command == "reviews":
         run_reviews(args.limit, args.output)

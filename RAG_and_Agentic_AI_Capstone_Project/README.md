@@ -4,7 +4,7 @@ This is my independent implementation of the capstone for the **IBM RAG and Agen
 
 ## Where the build stands
 
-**Module 1, Labs 1 and 2 are implemented.** Three batch commands prepare the data for retrieval.
+**Module 1, Labs 1–3 are implemented.** Three batch commands prepare the data for retrieval.
 
 | Command | Input | What it produces |
 | --- | --- | --- |
@@ -41,16 +41,34 @@ python -m src.cli reviews --limit 2 --output data/processed/sample_reviews.json
 
 Omit `--limit` to process the full input. Without `--output`, the commands write `structured_restaurants.json`, `augmented_food_recipe.json`, and `augmented_user_review.json`, respectively, under `data/processed/`. Restaurant extraction replaces its output file on each run.
 
-The unit tests use local fixtures and stand-in clients. A placeholder key satisfies the configuration check during test collection:
+## Manage restaurant records (Lab 3)
+
+Run `python -m src.cli manage-restaurants` from the capstone directory.
+Browse by name, view a card, add from a description, edit fields, delete a record,
+or exit. Select restaurants by their displayed number (starting at 1).
+When editing, Enter keeps the current value. Separate list entries with commas.
+Adding and deleting require confirmation.
+
+Browsing, viewing, editing, and deleting work offline. Only adding needs
+`GEMINI_API_KEY` and the Lab 1 raw example text for extraction. The three
+batch commands also require a key for live model calls.
+
+Changes go to `data/processed/structured_restaurants.json`. Before each
+overwrite, the manager copies the previous file to
+`data/processed/structured_restaurants.bak.json`, replacing the prior backup.
+The first save creates the dataset without a backup.
+
+## Run the tests
+
+The tests use temporary files and stand-in clients. Run the suite with
 
 ```bash
-GEMINI_API_KEY=test-only python -m pytest -q
+python -m pytest -q
 ```
 
 ## What's next
 
-1. **Finish Module 1 with the restaurant record editor.** Add CLI operations to browse, add, edit, and delete records. Reuse the extraction and validation pipeline for new descriptions and back up the dataset before saving changes.
-2. **Build and evaluate multimodal retrieval.** Generate text and image embeddings, index them with metadata, and combine ranked results from both modalities. Evaluate whether filtering and reranking improve results on representative queries.
-3. **Build the recommendation workflow.** Coordinate specialized agents around a single restaurant or recipe request, test their combined output, and expose recommendations and record editing through Gradio.
-4. **Integrate MCP.** Expose tools and data through a Model Context Protocol server, connect a client and an LLM host, and verify tool execution end to end through the GUI.
-5. **Assemble the capstone submission.** Capture the working pipelines, retrieval results, and integrated workflows as portfolio evidence.
+1. **Build and evaluate multimodal retrieval.** Generate text and image embeddings, index them with metadata, and combine ranked results from both modalities. Evaluate whether filtering and reranking improve results on representative queries.
+2. **Build the recommendation workflow.** Coordinate specialized agents around a single restaurant or recipe request, test their combined output, and expose recommendations and record editing through Gradio.
+3. **Integrate MCP.** Expose tools and data through a Model Context Protocol server, connect a client and an LLM host, and verify tool execution end to end through the GUI.
+4. **Assemble the capstone submission.** Capture the working pipelines, retrieval results, and integrated workflows as portfolio evidence.
