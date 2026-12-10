@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 # Load env vars
 load_dotenv()
 
+# File config
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
 RAW_DATA_DIR = DATA_DIR / "raw"
@@ -22,7 +23,16 @@ RECIPE_IMAGES_DIR = RAW_DATA_DIR / "synthetic_recipe_images"
 PROCESSED_RECIPES_PATH = PROCESSED_DATA_DIR / "augmented_food_recipe.json"
 PROCESSED_REVIEWS_PATH = PROCESSED_DATA_DIR / "augmented_user_review.json"
 
+# RAG Config
+TEXT_EMBEDDING_MODEL = os.environ.get(
+    "TEXT_EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"
+)
+IMAGE_EMBEDDING_MODEL = os.environ.get(
+    "IMAGE_EMBEDDING_MODEL", "openai/clip-vit-base-patch32"
+)
+VECTOR_STORE_DIR = DATA_DIR / "vector_store"
 
+# Gemini config
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", None)
 
 LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "gemini")

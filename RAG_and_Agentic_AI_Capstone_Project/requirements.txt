@@ -1,4 +1,26 @@
+# Existing dependencies
 google-genai
 pydantic
 python-dotenv
 pytest
+requests
+tenacity
+
+# Deep learning
+torch
+torchvision
+
+# Embedding models
+sentence-transformers==2.7.0
+transformers
+
+# Data and image processing
+pillow
+numpy
+
+# Retrieval and vector storage
+langchain==0.3.27
+langchain-community==0.3.31
+langchain-chroma==0.2.6
+langchain-core
+chromadb

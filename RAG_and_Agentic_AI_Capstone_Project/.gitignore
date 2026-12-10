@@ -19,3 +19,4 @@ data/processed/*
 data/raw/*
 !data/raw/.gitkeep
 data/Pictures/
+data/vector_store/
