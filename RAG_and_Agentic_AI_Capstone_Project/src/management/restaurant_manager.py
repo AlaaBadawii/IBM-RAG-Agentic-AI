@@ -23,14 +23,21 @@ def load_data(file_path: Path) -> list[RestaurantRecord]:
         raise TypeError("Expected a JSON array of restaurant records.")
 
     validated_list = []
+    seen_ids: set[int] = set()
     for index, restaurant in enumerate(restaurant_list):
         try:
             validated_restaurant = RestaurantRecord.model_validate(restaurant)
-            validated_list.append(validated_restaurant)
         except ValidationError as e:
             raise ValueError(
                 f"Invalid restaurant record at index {index}: {e}"
             ) from e
+
+        item_id = validated_restaurant.itemId
+        if item_id in seen_ids:
+            raise ValueError(f"Duplicate restaurant ID {item_id} at index {index}.")
+
+        seen_ids.add(item_id)
+        validated_list.append(validated_restaurant)
 
     return validated_list
 
