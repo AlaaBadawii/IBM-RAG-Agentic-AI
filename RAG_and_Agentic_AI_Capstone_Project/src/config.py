@@ -15,7 +15,7 @@ RAW_DATA_DIR = DATA_DIR / "raw"
 PROCESSED_DATA_DIR = DATA_DIR / "processed"
 TEMP_DATA_DIR = DATA_DIR / "temp"
 RAW_DATA_FILE = RAW_DATA_DIR / "California-Culinary-Map.txt"
-PROCESSED_DATA_FILE = PROCESSED_DATA_DIR / "structured_restaurants.json"
+PROCESSED_DATA_FILE = PROCESSED_DATA_DIR / "structured_restaurant.json"
 RESTAURANT_BACKUP_PATH = PROCESSED_DATA_FILE.with_suffix(".bak.json")
 RAW_RECIPES_PATH = RAW_DATA_DIR / "Recipes.json"
 RAW_REVIEWS_PATH = RAW_DATA_DIR / "Synthetic-User-Reviews.json"
@@ -31,6 +31,8 @@ IMAGE_EMBEDDING_MODEL = os.environ.get(
     "IMAGE_EMBEDDING_MODEL", "openai/clip-vit-base-patch32"
 )
 VECTOR_STORE_DIR = DATA_DIR / "vector_store"
+RESTAURANT_COLLECTION_NAME = "restaurant_articles"
+FOOD_IMAGE_COLLECTION_NAME = "food_images"
 
 # Gemini config
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", None)
