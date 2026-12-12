@@ -21,6 +21,12 @@ from src.llm.client import LLMClient
 from src.pipelines.loader import load_and_split_raw_data
 from src.pipelines.multimodal import process_recipes_batch, process_reviews_batch
 from src.pipelines.structurer import structure_restaurant
+from src.retrieval.index_builder import (
+    build_food_image_index,
+    build_multimodal_index,
+    build_restaurant_index,
+)
+from src.retrieval.vector_store import get_vector_store_client
 from src.ui.restaurant_ui import manage_restaurants
 
 logging.basicConfig(
@@ -87,6 +93,33 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=PROCESSED_REVIEWS_PATH,
         help=f"Output JSON file path (default: {PROCESSED_REVIEWS_PATH}).",
+    )
+
+    # Lab 4: Multimodal vector index
+    index_parser = subparsers.add_parser(
+        "index",
+        help="Construct the multimodal vector index.",
+    )
+
+    index_group = index_parser.add_mutually_exclusive_group()
+
+    index_group.add_argument(
+        "--restaurants",
+        action="store_true",
+        help="Build only the restaurant index.",
+    )
+
+    index_group.add_argument(
+        "--food-images",
+        action="store_true",
+        help="Build only the food image index.",
+    )
+
+    index_parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=32,
+        help="Number of documents processed per batch.",
     )
 
     args = parser.parse_args()
@@ -172,6 +205,53 @@ def run_reviews(limit: int | None, output: Path) -> None:
     logger.info("Done. Saved %d review record(s) to %s.", len(results), output)
 
 
+def run_index(
+    restaurants: bool,
+    food_images: bool,
+    batch_size: int,
+) -> None:
+    """Construct the selected multimodal vector indexes."""
+    if batch_size <= 0:
+        raise ValueError("Batch size must be a positive integer.")
+
+    if restaurants and food_images:
+        raise ValueError("Select only one modality or neither to build both.")
+
+    if restaurants:
+        logger.info("Building restaurant index...")
+
+        client = get_vector_store_client()
+        count = build_restaurant_index(
+            client,
+            batch_size=batch_size,
+        )
+
+        logger.info("Done. Indexed %d restaurant documents.", count)
+
+    elif food_images:
+        logger.info("Building food image index...")
+
+        client = get_vector_store_client()
+        count = build_food_image_index(
+            client,
+            batch_size=batch_size,
+        )
+
+        logger.info("Done. Indexed %d food image documents.", count)
+
+    else:
+        logger.info("Building multimodal vector index...")
+
+        results = build_multimodal_index(
+            batch_size=batch_size,
+        )
+
+        logger.info(
+            "Done. Indexed %d restaurant documents and %d food image documents.",
+            results["restaurant_documents"],
+            results["food_image_documents"],
+        )
+
 def main() -> None:
     args = parse_args()
     if args.command == "manage-restaurants":
@@ -180,6 +260,12 @@ def main() -> None:
         run_recipes(args.limit, args.output)
     elif args.command == "reviews":
         run_reviews(args.limit, args.output)
+    elif args.command == "index":
+        run_index(
+            restaurants=args.restaurants,
+            food_images=args.food_images,
+            batch_size=args.batch_size,
+        )
     else:
         run_restaurants(args.limit, args.output)
 
