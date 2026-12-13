@@ -1,10 +1,14 @@
 """Tests for the multimodal indexing CLI."""
 
+"""Tests for the multimodal indexing and retrieval CLI."""
+
+import json
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from src.cli import main, parse_args, run_index
+from src.cli import main, parse_args, run_index, run_retrieve
 
 # ============================================================
 # Argument parsing
@@ -372,3 +376,550 @@ def test_manage_restaurants_command_remains_functional():
         main()
 
     mock_manage.assert_called_once_with()
+
+
+# ============================================================
+# Retrieval argument parsing
+# ============================================================
+
+
+def test_parse_text_retrieval():
+    with patch(
+        "sys.argv",
+        ["cli", "retrieve", "--text", "Italian restaurants"],
+    ):
+        args = parse_args()
+
+    assert args.command == "retrieve"
+    assert args.text == "Italian restaurants"
+    assert args.image is None
+    assert args.top_k == 5
+    assert args.where is None
+
+
+def test_parse_image_retrieval():
+    with patch(
+        "sys.argv",
+        ["cli", "retrieve", "--image", "recipe1.png"],
+    ):
+        args = parse_args()
+
+    assert args.command == "retrieve"
+    assert args.text is None
+    assert args.image == Path("recipe1.png")
+    assert args.top_k == 5
+    assert args.where is None
+
+
+@pytest.mark.parametrize("top_k", [1, 5, 10, 20])
+def test_parse_custom_top_k(top_k):
+    with patch(
+        "sys.argv",
+        [
+            "cli",
+            "retrieve",
+            "--text",
+            "Pizza",
+            "--top-k",
+            str(top_k),
+        ],
+    ):
+        args = parse_args()
+
+    assert args.top_k == top_k
+
+
+def test_parse_metadata_filter():
+    where = '{"location": "Pasadena"}'
+
+    with patch(
+        "sys.argv",
+        [
+            "cli",
+            "retrieve",
+            "--text",
+            "Pizza",
+            "--where",
+            where,
+        ],
+    ):
+        args = parse_args()
+
+    assert args.where == where
+
+
+def test_parse_retrieval_rejects_conflicting_modalities():
+    with (
+        patch(
+            "sys.argv",
+            [
+                "cli",
+                "retrieve",
+                "--text",
+                "Pizza",
+                "--image",
+                "recipe1.png",
+            ],
+        ),
+        pytest.raises(SystemExit) as exc,
+    ):
+        parse_args()
+
+    assert exc.value.code == 2
+
+
+def test_parse_retrieval_requires_modality():
+    with (
+        patch("sys.argv", ["cli", "retrieve"]),
+        pytest.raises(SystemExit) as exc,
+    ):
+        parse_args()
+
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("invalid_value", ["abc", "1.5", "None"])
+def test_parse_rejects_non_integer_top_k(invalid_value):
+    with (
+        patch(
+            "sys.argv",
+            [
+                "cli",
+                "retrieve",
+                "--text",
+                "Pizza",
+                "--top-k",
+                invalid_value,
+            ],
+        ),
+        pytest.raises(SystemExit) as exc,
+    ):
+        parse_args()
+
+    assert exc.value.code == 2
+
+
+def test_retrieval_help(capsys):
+    with (
+        patch("sys.argv", ["cli", "retrieve", "--help"]),
+        pytest.raises(SystemExit) as exc,
+    ):
+        parse_args()
+
+    assert exc.value.code == 0
+
+    output = capsys.readouterr().out
+
+    assert "--text" in output
+    assert "--image" in output
+    assert "--top-k" in output
+    assert "--where" in output
+
+
+# ============================================================
+# Retrieval fixtures
+# ============================================================
+
+
+@pytest.fixture
+def retrieval_dependencies():
+    with (
+        patch("src.cli.retrieve_articles") as articles,
+        patch("src.cli.retrieve_images_by_image") as images,
+        patch("src.cli.LLMClient") as llm,
+    ):
+        articles.return_value = [
+            {
+                "id": "1000001",
+                "document": "Italian restaurant serving pizza.",
+                "metadata": {
+                    "location": "Pasadena",
+                    "food_style": "Italian",
+                },
+                "distance": 0.15,
+            }
+        ]
+
+        images.return_value = [
+            {
+                "id": "1",
+                "document": "Classic Margherita Pizza",
+                "metadata": {
+                    "cuisine": "Italian",
+                    "image_path": "recipe1.png",
+                },
+                "distance": 0.0,
+            }
+        ]
+
+        yield {
+            "articles": articles,
+            "images": images,
+            "llm": llm,
+        }
+
+
+# ============================================================
+# Retrieval command handler
+# ============================================================
+
+
+def test_run_text_retrieval(retrieval_dependencies):
+    deps = retrieval_dependencies
+
+    run_retrieve(
+        text="Italian restaurants",
+        image=None,
+        top_k=5,
+        where=None,
+    )
+
+    deps["articles"].assert_called_once_with(
+        query="Italian restaurants",
+        top_k=5,
+        where_filter=None,
+    )
+
+    deps["images"].assert_not_called()
+    deps["llm"].assert_not_called()
+
+
+def test_run_image_retrieval(retrieval_dependencies):
+    deps = retrieval_dependencies
+
+    run_retrieve(
+        text=None,
+        image=Path("recipe1.png"),
+        top_k=5,
+        where=None,
+    )
+
+    deps["images"].assert_called_once_with(
+        image_path=Path("recipe1.png"),
+        top_k=5,
+        where_filter=None,
+    )
+
+    deps["articles"].assert_not_called()
+    deps["llm"].assert_not_called()
+
+
+def test_run_text_retrieval_with_metadata_filter(
+    retrieval_dependencies,
+):
+    deps = retrieval_dependencies
+
+    run_retrieve(
+        text="Italian restaurants",
+        image=None,
+        top_k=3,
+        where='{"location": "Pasadena"}',
+    )
+
+    deps["articles"].assert_called_once_with(
+        query="Italian restaurants",
+        top_k=3,
+        where_filter={"location": "Pasadena"},
+    )
+
+    deps["images"].assert_not_called()
+    deps["llm"].assert_not_called()
+
+
+def test_run_image_retrieval_with_metadata_filter(
+    retrieval_dependencies,
+):
+    deps = retrieval_dependencies
+
+    run_retrieve(
+        text=None,
+        image=Path("recipe1.png"),
+        top_k=3,
+        where='{"cuisine": "Italian"}',
+    )
+
+    deps["images"].assert_called_once_with(
+        image_path=Path("recipe1.png"),
+        top_k=3,
+        where_filter={"cuisine": "Italian"},
+    )
+
+    deps["articles"].assert_not_called()
+    deps["llm"].assert_not_called()
+
+
+# ============================================================
+# Retrieval input validation
+# ============================================================
+
+
+@pytest.mark.parametrize(
+    "text, image",
+    [
+        (None, None),
+        ("Pizza", Path("recipe1.png")),
+    ],
+)
+def test_run_retrieve_rejects_invalid_modalities(
+    retrieval_dependencies,
+    text,
+    image,
+):
+    with pytest.raises(ValueError, match="exactly one"):
+        run_retrieve(
+            text=text,
+            image=image,
+            top_k=5,
+            where=None,
+        )
+
+    for dependency in retrieval_dependencies.values():
+        dependency.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "top_k",
+    [0, -1, -5, 1.5, "5", True, None],
+)
+def test_run_retrieve_rejects_invalid_top_k(
+    retrieval_dependencies,
+    top_k,
+):
+    with pytest.raises(ValueError, match="top_k"):
+        run_retrieve(
+            text="Pizza",
+            image=None,
+            top_k=top_k,
+            where=None,
+        )
+
+    for dependency in retrieval_dependencies.values():
+        dependency.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        "",
+        "invalid JSON",
+        "{",
+        '{"location": }',
+        "{'location': 'Pasadena'}",
+    ],
+)
+def test_run_retrieve_rejects_invalid_json(
+    retrieval_dependencies,
+    where,
+):
+    with pytest.raises(ValueError, match="valid JSON"):
+        run_retrieve(
+            text="Pizza",
+            image=None,
+            top_k=5,
+            where=where,
+        )
+
+    for dependency in retrieval_dependencies.values():
+        dependency.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        "[]",
+        '["Pasadena"]',
+        '"Pasadena"',
+        "123",
+        "true",
+        "null",
+    ],
+)
+def test_run_retrieve_rejects_non_dictionary_json(
+    retrieval_dependencies,
+    where,
+):
+    with pytest.raises(ValueError, match="JSON object"):
+        run_retrieve(
+            text="Pizza",
+            image=None,
+            top_k=5,
+            where=where,
+        )
+
+    for dependency in retrieval_dependencies.values():
+        dependency.assert_not_called()
+
+
+# ============================================================
+# Retrieval output
+# ============================================================
+
+
+@pytest.mark.parametrize(
+    "text, image, dependency",
+    [
+        ("Pizza", None, "articles"),
+        (None, Path("recipe1.png"), "images"),
+    ],
+)
+def test_run_retrieve_outputs_formatted_json(
+    retrieval_dependencies,
+    text,
+    image,
+    dependency,
+    capsys,
+):
+    run_retrieve(
+        text=text,
+        image=image,
+        top_k=5,
+        where=None,
+    )
+
+    output = capsys.readouterr().out
+
+    expected = retrieval_dependencies[dependency].return_value
+
+    assert json.loads(output) == expected
+    assert output == (json.dumps(expected, indent=4, ensure_ascii=False) + "\n")
+
+
+@pytest.mark.parametrize(
+    "text, image, dependency",
+    [
+        ("Pizza", None, "articles"),
+        (None, Path("recipe1.png"), "images"),
+    ],
+)
+def test_run_retrieve_outputs_empty_results(
+    retrieval_dependencies,
+    text,
+    image,
+    dependency,
+    capsys,
+):
+    retrieval_dependencies[dependency].return_value = []
+
+    run_retrieve(
+        text=text,
+        image=image,
+        top_k=5,
+        where=None,
+    )
+
+    output = capsys.readouterr().out
+
+    assert json.loads(output) == []
+
+
+# ============================================================
+# Retrieval failure handling
+# ============================================================
+
+
+@pytest.mark.parametrize(
+    "text, image, dependency",
+    [
+        ("Pizza", None, "articles"),
+        (None, Path("recipe1.png"), "images"),
+    ],
+)
+def test_retrieval_failure_propagates(
+    retrieval_dependencies,
+    text,
+    image,
+    dependency,
+    capsys,
+):
+    retrieval_dependencies[dependency].side_effect = RuntimeError("Retrieval failed")
+
+    with pytest.raises(RuntimeError, match="Retrieval failed"):
+        run_retrieve(
+            text=text,
+            image=image,
+            top_k=5,
+            where=None,
+        )
+
+    assert capsys.readouterr().out == ""
+    retrieval_dependencies["llm"].assert_not_called()
+
+
+# ============================================================
+# Retrieval command routing
+# ============================================================
+
+
+@pytest.mark.parametrize(
+    "arguments, text, image, top_k, where",
+    [
+        (
+            ["--text", "Pizza"],
+            "Pizza",
+            None,
+            5,
+            None,
+        ),
+        (
+            ["--image", "recipe1.png"],
+            None,
+            Path("recipe1.png"),
+            5,
+            None,
+        ),
+        (
+            ["--text", "Pizza", "--top-k", "10"],
+            "Pizza",
+            None,
+            10,
+            None,
+        ),
+        (
+            [
+                "--text",
+                "Pizza",
+                "--top-k",
+                "3",
+                "--where",
+                '{"location": "Pasadena"}',
+            ],
+            "Pizza",
+            None,
+            3,
+            '{"location": "Pasadena"}',
+        ),
+        (
+            [
+                "--image",
+                "recipe1.png",
+                "--top-k",
+                "3",
+                "--where",
+                '{"cuisine": "Italian"}',
+            ],
+            None,
+            Path("recipe1.png"),
+            3,
+            '{"cuisine": "Italian"}',
+        ),
+    ],
+)
+def test_main_routes_retrieve_command(
+    arguments,
+    text,
+    image,
+    top_k,
+    where,
+):
+    with (
+        patch("sys.argv", ["cli", "retrieve", *arguments]),
+        patch("src.cli.run_retrieve") as mock_run,
+    ):
+        main()
+
+    mock_run.assert_called_once_with(
+        text=text,
+        image=image,
+        top_k=top_k,
+        where=where,
+    )

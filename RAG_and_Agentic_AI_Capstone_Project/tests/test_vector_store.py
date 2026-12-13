@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from chromadb.errors import NotFoundError
 from langchain_core.documents import Document
 
 from src.config import (
@@ -9,10 +10,12 @@ from src.config import (
     RESTAURANT_COLLECTION_NAME,
 )
 from src.retrieval.vector_store import (
+    format_query_results,
     get_food_image_collection,
     get_or_create_collection,
     get_restaurant_collection,
     get_vector_store_client,
+    query_collection,
     remove_stale_documents,
     upsert_documents,
 )
@@ -81,6 +84,42 @@ def test_persistent_directory_created(tmp_path):
     assert database_path.is_dir()
 
 
+def test_existing_directory_can_be_opened_without_creation(tmp_path):
+    database_path = tmp_path / "database"
+    get_vector_store_client(database_path)
+
+    client = get_vector_store_client(database_path, create_if_missing=False)
+
+    assert client is not None
+
+
+def test_missing_directory_is_not_created_when_creation_disabled(tmp_path):
+    database_path = tmp_path / "missing_database"
+
+    with pytest.raises(FileNotFoundError):
+        get_vector_store_client(database_path, create_if_missing=False)
+
+    assert not database_path.exists()
+
+
+def test_file_path_rejected_when_creation_disabled(tmp_path):
+    database_path = tmp_path / "not_a_directory"
+    database_path.write_text("sample", encoding="utf-8")
+
+    with pytest.raises(FileNotFoundError):
+        get_vector_store_client(database_path, create_if_missing=False)
+
+    assert database_path.is_file()
+
+
+def test_explicit_creation_enabled_creates_directory(tmp_path):
+    database_path = tmp_path / "database"
+
+    get_vector_store_client(database_path, create_if_missing=True)
+
+    assert database_path.is_dir()
+
+
 def test_clients_use_independent_directories(tmp_path):
     client_a = get_vector_store_client(tmp_path / "database_a")
     client_b = get_vector_store_client(tmp_path / "database_b")
@@ -108,6 +147,67 @@ def test_get_existing_collection(client):
     second = get_or_create_collection(client, "my_collection")
 
     assert first.id == second.id
+
+
+def test_existing_collection_opened_without_creation(client):
+    original = get_or_create_collection(client, "my_collection")
+
+    reopened = get_or_create_collection(
+        client, "my_collection", create_if_missing=False
+    )
+
+    assert reopened.id == original.id
+    assert reopened.configuration is not None
+    hnsw = reopened.configuration.get("hnsw")
+    assert hnsw is not None
+    assert hnsw.get("space") == "cosine"
+    assert len(client.list_collections()) == 1
+
+
+def test_missing_collection_is_not_created_when_creation_disabled(client):
+    with pytest.raises(NotFoundError):
+        get_or_create_collection(client, "missing_collection", create_if_missing=False)
+
+    assert len(client.list_collections()) == 0
+
+
+def test_explicit_collection_creation_enabled(client):
+    collection = get_or_create_collection(
+        client, "new_collection", create_if_missing=True
+    )
+
+    assert collection.name == "new_collection"
+    assert collection.count() == 0
+
+
+@pytest.mark.parametrize(
+    "getter, collection_name",
+    [
+        (get_restaurant_collection, RESTAURANT_COLLECTION_NAME),
+        (get_food_image_collection, FOOD_IMAGE_COLLECTION_NAME),
+    ],
+)
+def test_named_collection_getters_open_existing_collection(
+    client, getter, collection_name
+):
+    original = get_or_create_collection(client, collection_name)
+
+    reopened = getter(client, create_if_missing=False)
+
+    assert reopened.id == original.id
+    assert reopened.name == collection_name
+    assert len(client.list_collections()) == 1
+
+
+@pytest.mark.parametrize(
+    "getter",
+    [get_restaurant_collection, get_food_image_collection],
+)
+def test_named_collection_getters_do_not_create_missing_collection(client, getter):
+    with pytest.raises(NotFoundError):
+        getter(client, create_if_missing=False)
+
+    assert len(client.list_collections()) == 0
 
 
 def test_collection_uses_cosine_distance(collection):
@@ -492,3 +592,252 @@ def test_records_accessible_from_second_client(
     result = second_collection.get(include=[])
 
     assert set(result["ids"]) == {"1", "2", "3"}
+
+
+# ============================================================
+# Similarity search
+# ============================================================
+
+
+def test_query_collection_returns_closest_vectors(
+    collection, sample_documents, sample_embeddings
+):
+    upsert_documents(collection, sample_documents, sample_embeddings)
+
+    results = query_collection(
+        collection,
+        query_embedding=[1.0, 0.0],
+        top_k=3,
+    )
+
+    assert results["ids"][0] == ["3", "2", "1"]
+
+    distances = results["distances"]
+    assert distances is not None
+    np.testing.assert_allclose(
+        distances[0],
+        [0.0, 0.2, 0.4],
+        atol=1e-6,
+    )
+
+
+@pytest.mark.parametrize("top_k", [1, 2, 3, 10])
+def test_query_collection_respects_top_k(
+    collection, sample_documents, sample_embeddings, top_k
+):
+    upsert_documents(collection, sample_documents, sample_embeddings)
+
+    results = query_collection(
+        collection,
+        query_embedding=[1.0, 0.0],
+        top_k=top_k,
+    )
+
+    assert len(results["ids"][0]) == min(top_k, 3)
+
+
+def test_query_collection_with_metadata_filter(
+    collection, sample_documents, sample_embeddings
+):
+    upsert_documents(collection, sample_documents, sample_embeddings)
+
+    results = query_collection(
+        collection,
+        query_embedding=[1.0, 0.0],
+        top_k=3,
+        where_filter={"cuisine": "Italian"},
+    )
+
+    assert results["ids"][0] == ["1"]
+    metadatas = results["metadatas"]
+    assert metadatas is not None
+    assert metadatas[0] is not None
+    assert metadatas[0][0]["cuisine"] == "Italian"
+
+
+def test_query_collection_with_no_matching_metadata(
+    collection, sample_documents, sample_embeddings
+):
+    upsert_documents(collection, sample_documents, sample_embeddings)
+
+    results = query_collection(
+        collection,
+        query_embedding=[1.0, 0.0],
+        top_k=3,
+        where_filter={"cuisine": "Egyptian"},
+    )
+
+    assert results["ids"] == [[]]
+    assert format_query_results(dict(results)) == []
+
+
+@pytest.mark.parametrize(
+    "top_k",
+    [0, -1, -5, 1.5, "5", True, None],
+)
+def test_query_collection_rejects_invalid_top_k(collection, top_k):
+    with pytest.raises(ValueError, match="top_k"):
+        query_collection(
+            collection,
+            query_embedding=[1.0, 0.0],
+            top_k=top_k,
+        )
+
+
+def test_query_collection_rejects_empty_embedding(collection):
+    with pytest.raises(ValueError, match="embedding"):
+        query_collection(
+            collection,
+            query_embedding=[],
+        )
+
+
+@pytest.mark.parametrize(
+    "invalid_embedding",
+    [
+        None,
+        "invalid",
+        (1.0, 0.0),
+        [1.0, "invalid"],
+        [1.0, None],
+        [True, False],
+        [[1.0, 0.0]],
+    ],
+)
+def test_query_collection_rejects_invalid_embedding(collection, invalid_embedding):
+    with pytest.raises(ValueError, match="embedding"):
+        query_collection(
+            collection,
+            query_embedding=invalid_embedding,
+        )
+
+
+# ============================================================
+# Query result formatting
+# ============================================================
+
+
+@pytest.fixture
+def sample_query_results():
+    return {
+        "ids": [["1", "2", "3"]],
+        "documents": [
+            [
+                "Italian restaurant",
+                "Japanese restaurant",
+                "French restaurant",
+            ]
+        ],
+        "metadatas": [
+            [
+                {"cuisine": "Italian"},
+                {"cuisine": "Japanese"},
+                {"cuisine": "French"},
+            ]
+        ],
+        "distances": [[0.1, 0.2, 0.3]],
+    }
+
+
+def test_format_query_results(sample_query_results):
+    results = format_query_results(sample_query_results)
+
+    assert results == [
+        {
+            "id": "1",
+            "document": "Italian restaurant",
+            "metadata": {"cuisine": "Italian"},
+            "distance": 0.1,
+        },
+        {
+            "id": "2",
+            "document": "Japanese restaurant",
+            "metadata": {"cuisine": "Japanese"},
+            "distance": 0.2,
+        },
+        {
+            "id": "3",
+            "document": "French restaurant",
+            "metadata": {"cuisine": "French"},
+            "distance": 0.3,
+        },
+    ]
+
+
+def test_format_query_results_preserves_ranking(sample_query_results):
+    sample_query_results["ids"] = [["3", "1", "2"]]
+    sample_query_results["distances"] = [[0.05, 0.15, 0.25]]
+
+    results = format_query_results(sample_query_results)
+
+    assert [result["id"] for result in results] == ["3", "1", "2"]
+    assert [result["distance"] for result in results] == [
+        0.05,
+        0.15,
+        0.25,
+    ]
+
+
+def test_format_query_results_handles_empty_results():
+    raw_results = {
+        "ids": [[]],
+        "documents": [[]],
+        "metadatas": [[]],
+        "distances": [[]],
+    }
+
+    assert format_query_results(raw_results) == []
+
+
+@pytest.mark.parametrize(
+    "missing_key",
+    ["ids", "documents", "metadatas", "distances"],
+)
+def test_format_query_results_rejects_missing_keys(sample_query_results, missing_key):
+    del sample_query_results[missing_key]
+
+    with pytest.raises(ValueError, match="missing required keys"):
+        format_query_results(sample_query_results)
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["ids", "documents", "metadatas", "distances"],
+)
+def test_format_query_results_rejects_mismatched_lengths(sample_query_results, field):
+    sample_query_results[field][0].pop()
+
+    with pytest.raises(ValueError, match="Mismatch"):
+        format_query_results(sample_query_results)
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["ids", "documents", "metadatas", "distances"],
+)
+@pytest.mark.parametrize(
+    "invalid_group",
+    [
+        None,
+        [],
+        [None],
+        ["invalid"],
+        [[], []],
+    ],
+)
+def test_format_query_results_rejects_malformed_groups(
+    sample_query_results, field, invalid_group
+):
+    sample_query_results[field] = invalid_group
+
+    with pytest.raises(ValueError):
+        format_query_results(sample_query_results)
+
+
+@pytest.mark.parametrize(
+    "invalid_results",
+    [None, [], "invalid", 123],
+)
+def test_format_query_results_rejects_non_dictionary(invalid_results):
+    with pytest.raises(TypeError, match="dictionary"):
+        format_query_results(invalid_results)

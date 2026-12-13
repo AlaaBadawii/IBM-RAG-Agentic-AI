@@ -26,6 +26,10 @@ from src.retrieval.index_builder import (
     build_multimodal_index,
     build_restaurant_index,
 )
+from src.retrieval.retriever import (
+    retrieve_articles,
+    retrieve_images_by_image,
+)
 from src.retrieval.vector_store import get_vector_store_client
 from src.ui.restaurant_ui import manage_restaurants
 
@@ -120,6 +124,40 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=32,
         help="Number of documents processed per batch.",
+    )
+
+    # Lab 5: Similarity retrieval
+    retrieve_parser = subparsers.add_parser(
+        "retrieve",
+        help="Retrieve similar restaurant articles or food images.",
+    )
+
+    retrieve_group = retrieve_parser.add_mutually_exclusive_group(required=True)
+
+    retrieve_group.add_argument(
+        "--text",
+        type=str,
+        help="Text query for restaurant article retrieval.",
+    )
+
+    retrieve_group.add_argument(
+        "--image",
+        type=Path,
+        help="Query image path for visual similarity retrieval.",
+    )
+
+    retrieve_parser.add_argument(
+        "--top-k",
+        type=int,
+        default=5,
+        help="Maximum number of results to retrieve.",
+    )
+
+    retrieve_parser.add_argument(
+        "--where",
+        type=str,
+        default=None,
+        help="Optional metadata filter as a JSON object.",
     )
 
     args = parser.parse_args()
@@ -252,6 +290,51 @@ def run_index(
             results["food_image_documents"],
         )
 
+def run_retrieve(
+    text: str | None,
+    image: Path | None,
+    top_k: int,
+    where: str | None,
+) -> None:
+    """Execute similarity retrieval and display results."""
+
+    # Validate retrieval modality
+    if (text is None) == (image is None):
+        raise ValueError("Provide exactly one of text or image.")
+
+    # Validate top_k
+    if type(top_k) is not int or top_k <= 0:
+        raise ValueError("top_k must be a positive integer.")
+
+    # Parse metadata filter
+    where_filter = None
+
+    if where is not None:
+        try:
+            where_filter = json.loads(where)
+        except json.JSONDecodeError as exc:
+            raise ValueError("Metadata filter must be valid JSON.") from exc
+
+        if not isinstance(where_filter, dict):
+            raise ValueError("Metadata filter must be a JSON object.")
+
+    # Execute retrieval
+    if text is not None:
+        results = retrieve_articles(
+            query=text,
+            top_k=top_k,
+            where_filter=where_filter,
+        )
+    elif image is not None:
+        results = retrieve_images_by_image(
+            image_path=image,
+            top_k=top_k,
+            where_filter=where_filter,
+        )
+
+    # Display results
+    print(json.dumps(results, indent=4, ensure_ascii=False))
+
 def main() -> None:
     args = parse_args()
     if args.command == "manage-restaurants":
@@ -265,6 +348,13 @@ def main() -> None:
             restaurants=args.restaurants,
             food_images=args.food_images,
             batch_size=args.batch_size,
+        )
+    elif args.command == "retrieve":
+        run_retrieve(
+            text=args.text,
+            image=args.image,
+            top_k=args.top_k,
+            where=args.where,
         )
     else:
         run_restaurants(args.limit, args.output)
