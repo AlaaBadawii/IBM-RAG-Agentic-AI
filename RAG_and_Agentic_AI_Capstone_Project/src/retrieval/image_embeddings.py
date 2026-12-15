@@ -22,6 +22,7 @@ def get_image_processor() -> CLIPProcessor:
         use_fast=False,
     )
 
+
 def load_image(image_path: Path) -> Image.Image:
     """Load an image from disk and convert it to RGB."""
     if not image_path.is_file():
@@ -56,6 +57,7 @@ def extract_image_features(
     with torch.no_grad():
         return model.get_image_features(pixel_values=pixel_values)  # type: ignore[reportArgumentType]
 
+
 def normalize_features(
     features: torch.Tensor,
 ) -> torch.Tensor:
@@ -80,6 +82,7 @@ def embed_image(image_path: Path) -> list[float]:
     normalized_features = normalize_features(features)
 
     return normalized_features[0].tolist()
+
 
 def embed_images(
     image_paths: list[Path],
@@ -108,3 +111,26 @@ def embed_images(
         embeddings.extend(normalized_features.tolist())
 
     return embeddings
+
+
+def embed_clip_text(query: str) -> list[float]:
+    """Generate a normalized embedding for a text query using CLIP."""
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError("Query string must not be empty.")
+
+    processor = get_image_processor()
+    model = get_image_embedding_model()
+
+    inputs = processor(
+        text=query,
+        return_tensors="pt",  # type: ignore[reportCallIssue]
+        padding=True, # type: ignore[reportCallIssue]
+        truncation=True, # type: ignore[reportCallIssue]
+    )
+
+    with torch.no_grad():
+        features = model.get_text_features(**inputs)  # type: ignore[reportArgumentType]
+
+    normalized_features = normalize_features(features)
+
+    return normalized_features[0].tolist()

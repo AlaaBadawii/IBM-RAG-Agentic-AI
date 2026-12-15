@@ -29,6 +29,7 @@ from src.retrieval.index_builder import (
 from src.retrieval.retriever import (
     retrieve_articles,
     retrieve_images_by_image,
+    retrieve_multimodal,
 )
 from src.retrieval.vector_store import get_vector_store_client
 from src.ui.restaurant_ui import manage_restaurants
@@ -158,6 +159,89 @@ def parse_args() -> argparse.Namespace:
         type=str,
         default=None,
         help="Optional metadata filter as a JSON object.",
+    )
+
+    # Lab 6: Multimodal retrieval and fusion
+    multimodal_parser = subparsers.add_parser(
+        "retrieve-multimodal",
+        help="Retrieve and rank multimodal evidence.",
+    )
+
+    multimodal_parser.add_argument(
+        "--text",
+        type=str,
+        default=None,
+        help="Text query for multimodal retrieval.",
+    )
+
+    multimodal_parser.add_argument(
+        "--image",
+        type=Path,
+        default=None,
+        help="Query image path for visual retrieval.",
+    )
+
+    multimodal_parser.add_argument(
+        "--k-text",
+        type=int,
+        default=5,
+        help="Number of article candidates.",
+    )
+
+    multimodal_parser.add_argument(
+        "--k-img",
+        type=int,
+        default=5,
+        help="Number of candidates per image search.",
+    )
+
+    multimodal_parser.add_argument(
+        "--w-text",
+        type=float,
+        default=0.6,
+        help="Article ranking weight.",
+    )
+
+    multimodal_parser.add_argument(
+        "--w-img",
+        type=float,
+        default=0.4,
+        help="Image ranking weight.",
+    )
+
+    multimodal_parser.add_argument(
+        "--w-text-image",
+        type=float,
+        default=0.5,
+        help="Text-to-image retrieval weight.",
+    )
+
+    multimodal_parser.add_argument(
+        "--w-visual-image",
+        type=float,
+        default=0.5,
+        help="Image-to-image retrieval weight.",
+    )
+
+    multimodal_parser.add_argument(
+        "--where-text",
+        type=str,
+        default=None,
+        help="Article metadata filter as a JSON object.",
+    )
+
+    multimodal_parser.add_argument(
+        "--where-img",
+        type=str,
+        default=None,
+        help="Image metadata filter as a JSON object.",
+    )
+
+    multimodal_parser.add_argument(
+        "--top-n",
+        type=int,
+        default=5,
+        help="Maximum number of final ranked results.",
     )
 
     args = parser.parse_args()
@@ -335,6 +419,72 @@ def run_retrieve(
     # Display results
     print(json.dumps(results, indent=4, ensure_ascii=False))
 
+def parse_metadata_filter(
+    where: str | None,
+) -> dict | None:
+    """Parse and validate a JSON metadata filter."""
+    if where is None:
+        return None
+
+    try:
+        where_filter = json.loads(where)
+    except json.JSONDecodeError as exc:
+        raise ValueError("Metadata filter must be valid JSON.") from exc
+
+    if not isinstance(where_filter, dict):
+        raise ValueError("Metadata filter must be a JSON object.")
+
+    return where_filter
+
+def run_retrieve_multimodal(
+    text: str | None,
+    image: Path | None,
+    k_text: int,
+    k_img: int,
+    w_text: float,
+    w_img: float,
+    w_text_image: float,
+    w_visual_image: float,
+    where_text: str | None,
+    where_img: str | None,
+    top_n: int,
+) -> None:
+    """Execute multimodal retrieval and display ranked results."""
+
+    # Validate inputs
+    if text is None and image is None:
+        raise ValueError("Provide at least one of text or image.")
+
+    # Validate candidate limits
+    if type(k_text) is not int or k_text <= 0:
+        raise ValueError("k_text must be a positive integer.")
+
+    if type(k_img) is not int or k_img <= 0:
+        raise ValueError("k_img must be a positive integer.")
+
+    # Parse metadata filters
+    text_filter = parse_metadata_filter(where_text)
+    image_filter = parse_metadata_filter(where_img)
+
+    # Execute multimodal retrieval
+    results = retrieve_multimodal(
+        query=text,
+        image_path=image,
+        k_text=k_text,
+        k_img=k_img,
+        w_text=w_text,
+        w_img=w_img,
+        w_text_image=w_text_image,
+        w_visual_image=w_visual_image,
+        where_text=text_filter,
+        where_img=image_filter,
+        top_n=top_n,
+    )
+
+    # Display results
+    print(json.dumps(results, indent=4, ensure_ascii=False))
+
+
 def main() -> None:
     args = parse_args()
     if args.command == "manage-restaurants":
@@ -355,6 +505,20 @@ def main() -> None:
             image=args.image,
             top_k=args.top_k,
             where=args.where,
+        )
+    elif args.command == "retrieve-multimodal":
+        run_retrieve_multimodal(
+            text=args.text,
+            image=args.image,
+            k_text=args.k_text,
+            k_img=args.k_img,
+            w_text=args.w_text,
+            w_img=args.w_img,
+            w_text_image=args.w_text_image,
+            w_visual_image=args.w_visual_image,
+            where_text=args.where_text,
+            where_img=args.where_img,
+            top_n=args.top_n,
         )
     else:
         run_restaurants(args.limit, args.output)

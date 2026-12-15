@@ -884,3 +884,241 @@ def test_embed_images_propagates_missing_image_error(
     mocks["preprocess"].assert_not_called()
     mocks["extract"].assert_not_called()
     mocks["normalize"].assert_not_called()
+
+
+# ============================================================
+# CLIP Text Embedding Tests
+# ============================================================
+
+
+@pytest.fixture
+def mock_clip_text_pipeline(
+    mock_image_processor,
+    mock_image_model,
+):
+    """Configure existing CLIP mocks for text embedding."""
+
+    mock_image_processor.return_value = {
+        "input_ids": torch.tensor([[1, 2, 3]]),
+        "attention_mask": torch.tensor([[1, 1, 1]]),
+    }
+
+    mock_image_model.get_text_features.return_value = torch.tensor([[3.0, 4.0]])
+
+    return mock_image_processor, mock_image_model
+
+
+def test_embed_clip_text_returns_normalized_embedding(
+    mock_clip_text_pipeline,
+):
+    result = image_embeddings.embed_clip_text("fresh sushi")
+
+    assert isinstance(result, list)
+    assert len(result) == 2
+    assert result == pytest.approx([0.6, 0.8])
+    assert all(isinstance(value, float) for value in result)
+
+
+def test_embed_clip_text_returns_512_dimensions(
+    mock_clip_text_pipeline,
+):
+    _, model = mock_clip_text_pipeline
+
+    model.get_text_features.return_value = torch.ones(1, 512)
+
+    result = image_embeddings.embed_clip_text("fresh sushi")
+
+    assert isinstance(result, list)
+    assert len(result) == 512
+
+
+def test_embed_clip_text_produces_unit_magnitude(
+    mock_clip_text_pipeline,
+):
+    _, model = mock_clip_text_pipeline
+
+    model.get_text_features.return_value = torch.arange(
+        1, 513, dtype=torch.float32
+    ).reshape(1, 512)
+
+    result = image_embeddings.embed_clip_text("fresh sushi")
+
+    magnitude = torch.tensor(result).norm(p=2).item()
+
+    assert magnitude == pytest.approx(1.0)
+
+
+def test_embed_clip_text_calls_processor_correctly(
+    mock_clip_text_pipeline,
+):
+    processor, _ = mock_clip_text_pipeline
+
+    image_embeddings.embed_clip_text("fresh sushi")
+
+    processor.assert_called_once_with(
+        text="fresh sushi",
+        return_tensors="pt",
+        padding=True,
+        truncation=True,
+    )
+
+
+def test_embed_clip_text_calls_text_encoder(
+    mock_clip_text_pipeline,
+):
+    processor, model = mock_clip_text_pipeline
+
+    image_embeddings.embed_clip_text("fresh sushi")
+
+    model.get_text_features.assert_called_once_with(**processor.return_value)
+
+    model.get_image_features.assert_not_called()
+
+
+def test_embed_clip_text_disables_gradients(
+    mock_clip_text_pipeline,
+):
+    _, model = mock_clip_text_pipeline
+
+    def fake_inference(**kwargs):
+        assert not torch.is_grad_enabled()
+
+        return torch.tensor([[3.0, 4.0]])
+
+    model.get_text_features.side_effect = fake_inference
+
+    with torch.enable_grad():
+        result = image_embeddings.embed_clip_text("fresh sushi")
+
+        assert torch.is_grad_enabled()
+
+    assert result == pytest.approx([0.6, 0.8])
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "",
+        " ",
+        "   ",
+        "\n",
+        "\t",
+        None,
+        123,
+        True,
+        [],
+        ["fresh sushi"],
+        {},
+    ],
+)
+def test_embed_clip_text_rejects_invalid_query(
+    query,
+    mock_clip_text_pipeline,
+):
+    processor, model = mock_clip_text_pipeline
+
+    with pytest.raises(ValueError):
+        image_embeddings.embed_clip_text(query)
+
+    processor.assert_not_called()
+    model.get_text_features.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "sushi",
+        "Fresh sushi and minimalist presentation",
+        "寿司",
+        "سوشي طازج",
+        "fresh sushi " * 100,
+    ],
+)
+def test_embed_clip_text_accepts_valid_queries(
+    query,
+    mock_clip_text_pipeline,
+):
+    processor, _ = mock_clip_text_pipeline
+
+    result = image_embeddings.embed_clip_text(query)
+
+    assert result == pytest.approx([0.6, 0.8])
+
+    processor.assert_called_once_with(
+        text=query,
+        return_tensors="pt",
+        padding=True,
+        truncation=True,
+    )
+
+
+def test_embed_clip_text_rejects_zero_features(
+    mock_clip_text_pipeline,
+):
+    _, model = mock_clip_text_pipeline
+
+    model.get_text_features.return_value = torch.zeros(1, 512)
+
+    with pytest.raises(ValueError):
+        image_embeddings.embed_clip_text("fresh sushi")
+
+
+def test_embed_clip_text_supports_negative_features(
+    mock_clip_text_pipeline,
+):
+    _, model = mock_clip_text_pipeline
+
+    model.get_text_features.return_value = torch.tensor([[-3.0, 4.0]])
+
+    result = image_embeddings.embed_clip_text("fresh sushi")
+
+    assert result == pytest.approx([-0.6, 0.8])
+
+
+def test_embed_clip_text_propagates_processor_error(
+    mock_clip_text_pipeline,
+):
+    processor, model = mock_clip_text_pipeline
+
+    processor.side_effect = RuntimeError("Tokenization failed.")
+
+    with pytest.raises(RuntimeError, match="Tokenization failed"):
+        image_embeddings.embed_clip_text("fresh sushi")
+
+    model.get_text_features.assert_not_called()
+
+
+def test_embed_clip_text_propagates_model_error(
+    mock_clip_text_pipeline,
+):
+    _, model = mock_clip_text_pipeline
+
+    model.get_text_features.side_effect = RuntimeError("Text inference failed.")
+
+    with pytest.raises(RuntimeError, match="Text inference failed"):
+        image_embeddings.embed_clip_text("fresh sushi")
+
+
+def test_embed_clip_text_invalid_query_does_not_load_models(
+    monkeypatch,
+):
+    processor_getter = MagicMock()
+    model_getter = MagicMock()
+
+    monkeypatch.setattr(
+        image_embeddings,
+        "get_image_processor",
+        processor_getter,
+    )
+
+    monkeypatch.setattr(
+        image_embeddings,
+        "get_image_embedding_model",
+        model_getter,
+    )
+
+    with pytest.raises(ValueError):
+        image_embeddings.embed_clip_text("   ")
+
+    processor_getter.assert_not_called()
+    model_getter.assert_not_called()
